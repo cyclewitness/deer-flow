@@ -542,6 +542,9 @@ class TestEnvPolicy:
             # Configuration that only looks like a secret (see _ALLOWED_EXACT_NAMES).
             "TOKENIZERS_PARALLELISM",
             "KEYCLOAK_URL",
+            # Only Elastic's cloud_id carries a password.
+            "GOOGLE_CLOUD_ID",
+            "SOUNDCLOUD_ID",
         ],
     )
     def test_benign_names_are_allowed(self, name):

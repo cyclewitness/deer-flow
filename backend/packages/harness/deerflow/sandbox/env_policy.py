@@ -63,8 +63,9 @@ _SECRET_NAME_PATTERNS: tuple[str, ...] = (
     "*_DATABASE_URL",
     "*_DATABASE_URI",
     # Elastic Cloud's ``cloud_id`` is base64(``host$cluster$password``): the
-    # password is inside the value and nothing in it looks like one.
-    "*CLOUD_ID",
+    # password is inside the value and nothing in it looks like one. Other
+    # vendors' ``*CLOUD_ID`` names (``GOOGLE_CLOUD_ID``) are plain identifiers.
+    "*ELASTIC*CLOUD_ID",
 )
 
 # Connection-string / credential-bearing variable names that carry no

@@ -29,11 +29,41 @@ logger = logging.getLogger(__name__)
 # start with one of these words (``shellcheck``, ``shasum``, ``pythonic-tool``).
 _RISKY_SUBSTITUTION_EXECUTABLES = r"(?:curl|wget|bash|sh|python[\d.]*|ruby|perl|base64)\b"
 
+# The exec wrappers that keep what follows in command position: ``env curl u`` and
+# ``nohup curl u`` run the downloader exactly like ``curl u`` does. Defined here
+# because ``_SUBSTITUTION_PROGRAM_PREFIX`` below is the first rule to need it; shared
+# with ``_COMMAND_POSITION_PREFIX`` and ``_pipes_into_shell`` so the lists never drift.
+_EXEC_WRAPPERS = r"(?:env|command|builtin|exec|nohup|time|sudo|doas)"
+
+# Any number of directory segments, each ending in a slash (``/usr/bin/``, ``./``,
+# ``~/bin/``): where a shell looks for a program name, a directory in front of it
+# changes nothing about which program runs.
+_DIRECTORY_PREFIX = r"(?:[^\s|;&()<>`'\"\\/]*+/)*+"
+
+# What may sit between a substitution opener and the downloader's name: word
+# wrappers (with any flags) or assignments, then any number of directories, then at
+# most one stripped quote or backslash. A name is only matched where a shell would
+# actually look for the program, so ``$(/usr/bin/curl u)``, ``$(command curl u)``
+# and ``$(/usr/bin/env curl u)`` are the same command as ``$(curl u)``. A flag may
+# be short, long or a bare ``--``; a flag that takes a *value* (``env -u FOO``) is not
+# supported, because the wrapper loop is possessive and would keep ``FOO``-shaped
+# words for itself instead of backtracking to the command they precede. Every
+# quantifier is possessive: a path of ten thousand segments must scan in one pass,
+# not backtrack over each split.
+_SUBSTITUTION_PROGRAM_PREFIX = (
+    rf"(?:{_DIRECTORY_PREFIX}{_EXEC_WRAPPERS}\s++(?:-[-\w]*+\s++)*+|\w+=\S*+\s++)*+"
+    rf"{_DIRECTORY_PREFIX}"
+    rf"[\\\"']?+"
+)
+
+# A downloader's name as a shell can spell it at the point of execution.
+_SUBSTITUTION_PROGRAM = rf"{_SUBSTITUTION_PROGRAM_PREFIX}{_RISKY_SUBSTITUTION_EXECUTABLES}"
+
 # A substitution opening one of those executables, in any of its spellings:
 # ``$(cmd``, ``<(cmd``, or the backtick form, which has no parenthesis. Sharing
 # one opener is what keeps ``eval `curl u` `` from slipping past a rule written
 # only for ``eval $(curl u)``.
-_RISKY_SUBSTITUTION = rf"(?:[$<]\(\s*|`\s*){_RISKY_SUBSTITUTION_EXECUTABLES}"
+_RISKY_SUBSTITUTION = rf"(?:[$<]\(\s*|`\s*){_SUBSTITUTION_PROGRAM}"
 
 # Interpreters that execute a *code string* handed to them as an argument, and
 # the flags that receive it: ``-c`` (shells, python), ``-e`` (perl/ruby/node),
@@ -60,9 +90,6 @@ _STDIN_SCRIPT_FLAGS = r"(?:--?[-\w]*\s+){0,4}"
 # assignment branch cannot match ``x=$(curl url)`` because it requires whitespace
 # between the assignment and the substitution, so value position stays allowed.
 # The repetition is bounded to keep the alternation from backtracking on long input.
-# The exec wrappers that keep what follows in command position, shared by
-# ``_COMMAND_POSITION_PREFIX`` and ``_pipes_into_shell`` so the two lists never drift.
-_EXEC_WRAPPERS = r"(?:env|command|builtin|exec|nohup|time|sudo|doas)"
 _COMMAND_POSITION_PREFIX = rf"(?:{_EXEC_WRAPPERS}\s+|\w+=\S*\s+){{0,8}}"
 
 # Each pattern is compiled once at import time. They run on the event loop for
@@ -130,8 +157,8 @@ _HIGH_RISK_PATTERNS: list[re.Pattern[str]] = [
 # The previous unanchored rule could not tell them apart and refused everyday
 # output capture (issue #4611).
 _HIGH_RISK_COMMAND_POSITION_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(rf"^{_COMMAND_POSITION_PREFIX}[\"']?\$\(\s*{_RISKY_SUBSTITUTION_EXECUTABLES}"),
-    re.compile(rf"^{_COMMAND_POSITION_PREFIX}[\"']?`\s*{_RISKY_SUBSTITUTION_EXECUTABLES}"),
+    re.compile(rf"^{_COMMAND_POSITION_PREFIX}[\"']?\$\(\s*{_SUBSTITUTION_PROGRAM}"),
+    re.compile(rf"^{_COMMAND_POSITION_PREFIX}[\"']?`\s*{_SUBSTITUTION_PROGRAM}"),
     # `.` is the POSIX spelling of `source` and executes the substitution it is
     # handed. Anchoring keeps it in command position: a dot that is an ordinary
     # path argument (`du -sh . $(curl u)`) stays value position.
@@ -144,7 +171,7 @@ _HIGH_RISK_COMMAND_POSITION_PATTERNS: list[re.Pattern[str]] = [
 # require a filename, so they never read a program from stdin at all. That is
 # more than one anchored pattern can express, so it is decided from the token
 # list instead.
-_STDIN_SUBSTITUTION_RE = re.compile(rf"<\s*<\s*\(\s*{_RISKY_SUBSTITUTION_EXECUTABLES}[^)]*\)")
+_STDIN_SUBSTITUTION_RE = re.compile(rf"<\s*<\s*\(\s*{_SUBSTITUTION_PROGRAM}[^)]*\)")
 _STDIN_TRAILING_OPERATOR_RE = re.compile(r"^\s*(?:$|[|;&<>)(])")
 _SHELL_NOEXEC_RE = re.compile(r"(?:^|\s)(?:-n|--noexec)(?=\s|$)")
 _SHELL_INTERPRETER_RE = re.compile(r"^(?:ba|da|k|z)?sh$")
@@ -154,7 +181,7 @@ _STDIN_INTERPRETER_HEAD_RE = re.compile(rf"^{_COMMAND_POSITION_PREFIX}({_CODE_ST
 # runs the fetched bytes as the program; the substitution is a filename, not a
 # redirect. A script operand in front (`bash script.sh <(curl u)`) keeps it an
 # ordinary argument, and a noexec shell (`bash -n <(curl u)`) only parses it.
-_PROCESS_SUBSTITUTION_RE = re.compile(rf"<\s*\(\s*{_RISKY_SUBSTITUTION_EXECUTABLES}[^)]*\)")
+_PROCESS_SUBSTITUTION_RE = re.compile(rf"<\s*\(\s*{_SUBSTITUTION_PROGRAM}[^)]*\)")
 _PROCESS_SUBSTITUTION_PROGRAM_RE = re.compile(rf"^{_COMMAND_POSITION_PREFIX}({_CODE_STRING_INTERPRETERS})\s+({_STDIN_SCRIPT_FLAGS})(?=<\s*\()")
 
 

@@ -457,6 +457,25 @@ class TestEnvPolicy:
             "POSTGRES_DSN",
             "CONN_STR",
             "GH_PAT",
+            # Connection strings under their real names (see _SECRET_NAME_PATTERNS).
+            "CONNECTION_STRING",
+            "AZURE_STORAGE_CONNECTION_STRING",  # read by az storage with no flag
+            "SERVICEBUS_CONNECTION_STRING",
+            "DB_CONNECTION_STRING",
+            "DB_CONN_STR",
+            "MONGODB_CONNSTRING",  # CONN and STRING run together
+            "ConnectionStrings__DefaultConnection",  # ASP.NET Core configuration key
+            "SQLAZURECONNSTR_MyDb",  # Azure App Service connection-string variables
+            "CUSTOMCONNSTR_Payments",
+            "MYSQLCONNSTR_connectionString1",
+            # Prefixed spellings of names already blocked as exact entries.
+            "JDBC_DATABASE_URL",  # the Heroku JDBC add-on publishes this next to DATABASE_URL
+            "ELASTICSEARCH_CLOUD_ID",  # base64(host$cluster$password) for Elastic Cloud
+            "DOCKER_AUTH_CONFIG",  # registry auth, base64 user:password
+            "KUBECONFIG",  # pointer to client certificates and bearer tokens
+            # The allowlist must not open the keyword patterns around it.
+            "KEYCLOAK_CLIENT_SECRET",
+            "OPENAI_API_KEY",
             # Password vars for services whose connection strings are already blocked
             # above. These carry no KEY/SECRET/TOKEN/PASSWORD/PASSWD substring, and a
             # blanket ``*PWD*`` / ``*AUTH*`` pattern would strip benign vars (``PWD``,
@@ -515,6 +534,14 @@ class TestEnvPolicy:
             # read is not treated as a credential.
             "NEXT_PUBLIC_BASE_URL",
             "SERVICE_ENDPOINT",
+            # Connection *settings* are not connection strings.
+            "DB_CONNECT_TIMEOUT",
+            "MAX_CONNECTIONS",
+            "CONNECTION_POOL_SIZE",
+            "MQTT_RECONN_STRATEGY",
+            # Configuration that only looks like a secret (see _ALLOWED_EXACT_NAMES).
+            "TOKENIZERS_PARALLELISM",
+            "KEYCLOAK_URL",
         ],
     )
     def test_benign_names_are_allowed(self, name):
@@ -550,6 +577,30 @@ class TestEnvPolicy:
         assert "MYSQL_PWD" not in env
         assert "REDISCLI_AUTH" not in env
         assert env.get("PWD")  # the working directory must survive the added entries
+
+    def test_prefixed_connection_strings_do_not_reach_the_subprocess_env(self, monkeypatch):
+        """Azure-style connection strings are ``key=value;`` lists, not URLs.
+
+        Nothing in the value marks the account key or password inside, so the
+        name has to. These are the names they actually arrive under: the
+        ``az storage`` fallback variable and an App Service connection string.
+        """
+        from deerflow.sandbox.env_policy import build_sandbox_env
+
+        monkeypatch.setenv(
+            "AZURE_STORAGE_CONNECTION_STRING",
+            "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=c2VjcmV0;EndpointSuffix=core.windows.net",
+        )
+        monkeypatch.setenv("SQLAZURECONNSTR_MyDb", "Server=tcp:db.example;Database=app;Password=hunter2;")
+        monkeypatch.setenv("JDBC_DATABASE_URL", "jdbc:postgresql://db.example:5432/d?user=u&password=hunter2")
+        monkeypatch.setenv("KUBECONFIG", "/home/dev/.kube/config")
+        monkeypatch.setenv("DB_CONNECT_TIMEOUT", "5")
+        env = build_sandbox_env()
+        assert "AZURE_STORAGE_CONNECTION_STRING" not in env
+        assert "SQLAZURECONNSTR_MyDb" not in env
+        assert "JDBC_DATABASE_URL" not in env
+        assert "KUBECONFIG" not in env
+        assert env.get("DB_CONNECT_TIMEOUT") == "5"
 
     def test_injection_still_wins_for_the_newly_blocked_names(self, monkeypatch):
         """``required-secrets`` stays the escape hatch for the names added here.

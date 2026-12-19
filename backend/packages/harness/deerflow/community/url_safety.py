@@ -129,9 +129,13 @@ def is_blocked_address(address: ipaddress._BaseAddress) -> bool:
     notably the 100.64.0.0/10 shared address space (CGNAT, Tailscale, and
     Alibaba Cloud's ``100.100.100.200`` instance metadata endpoint). The flags
     stay because some non-public forms still report ``is_global``, such as the
-    NAT64 spelling of a metadata address (``64:ff9b::a9fe:a9fe``).
+    NAT64 spelling of a metadata address (``64:ff9b::a9fe:a9fe``), and the
+    deprecated IPv6 site-local range ``fec0::/10``: RFC 3879 lets existing
+    deployments keep using it, it is in no ``is_*`` flag but ``is_site_local``,
+    and the sandbox egress proxy (``network_proxy.address_is_public``) already
+    refuses it.
     """
-    return not address.is_global or address.is_private or address.is_loopback or address.is_link_local or address.is_reserved or address.is_multicast or address.is_unspecified
+    return not address.is_global or address.is_private or address.is_loopback or address.is_link_local or address.is_reserved or address.is_multicast or address.is_unspecified or getattr(address, "is_site_local", False)  # IPv6 only
 
 
 def resolve_public_addresses(

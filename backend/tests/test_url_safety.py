@@ -28,6 +28,7 @@ from deerflow.community.url_safety import is_blocked_address, validate_delegated
         "http://metadata.google.internal/",
         "http://192.168.1.1/",
         "http://[::1]/",
+        "http://[fec0::1]/",
     ],
 )
 def test_hosted_fetch_rejects_unsupported_targets(url):
@@ -82,6 +83,9 @@ def test_shared_address_space_is_blocked(address):
         # NAT64 spelling of a metadata address reports is_global, so the
         # reserved/private flags must keep applying alongside it.
         "64:ff9b::a9fe:a9fe",
+        # Deprecated IPv6 site-local (fec0::/10) reports is_global; only
+        # is_site_local marks it. The sandbox egress proxy refuses it too.
+        "fec0::1",
     ],
 )
 def test_previously_blocked_addresses_stay_blocked(address):

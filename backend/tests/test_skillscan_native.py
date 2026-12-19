@@ -2483,3 +2483,57 @@ def test_cleartext_http_uses_host_after_userinfo_without_exposing_credentials(tm
     finding = _finding_by_rule(findings, "network-cleartext-http")
     assert finding["evidence"] == "http://Example.COM:8080/"
     assert not [item for item in findings if item["rule_id"] == "network-local-http"]
+
+
+@pytest.mark.parametrize(
+    ("source", "rule_id"),
+    [
+        ("import asyncio\nasyncio.create_subprocess_shell(cmd)\n", "python-shell-exec"),
+        ("from asyncio import create_subprocess_shell as spawn\nspawn(cmd)\n", "python-shell-exec"),
+        ("import asyncio.subprocess\nasyncio.subprocess.create_subprocess_shell(cmd)\n", "python-shell-exec"),
+        ("import builtins\nbuiltins.exec(code)\n", "python-dynamic-exec"),
+        ("import builtins as b\nb.eval(code)\n", "python-dynamic-exec"),
+        ("from builtins import exec as run\nrun(code)\n", "python-dynamic-exec"),
+        ('import builtins\nbuiltins.compile(code, "<fixture>", "exec")\n', "python-dynamic-exec"),
+        ("__builtins__.exec(code)\n", "python-dynamic-exec"),
+        ("import subprocess\nsubprocess.getoutput(cmd)\n", "python-shell-exec"),
+        ("from subprocess import getstatusoutput\ngetstatusoutput(cmd)\n", "python-shell-exec"),
+    ],
+)
+def test_qualified_spellings_of_blocking_python_primitives_block(tmp_path: Path, source: str, rule_id: str) -> None:
+    # ``builtins.exec`` is ``exec`` and ``asyncio.create_subprocess_shell`` is the
+    # asyncio ``shell=True``; reaching either through its module must not slip
+    # past the rule that blocks the bare spelling.
+    skill_dir = tmp_path / "demo-skill"
+    _write_skill(skill_dir)
+    scripts_dir = skill_dir / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "run.py").write_text(source, encoding="utf-8")
+
+    findings = scan_skill_dir(skill_dir)["findings"]
+
+    assert _finding_by_rule(findings, rule_id)["severity"] == "CRITICAL"
+    with pytest.raises(StaticScanBlockedError) as excinfo:
+        enforce_static_scan(skill_dir, skill_name="demo-skill")
+    assert _finding_by_rule(excinfo.value.findings, rule_id)["severity"] == "CRITICAL"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import asyncio\nasyncio.create_subprocess_exec('ls', '-l')\n",
+        "import builtins\nbuiltins.print('ready')\n",
+        'import builtins\nbuiltins.compile("1 + 1", "<fixture>", "eval")\n',
+    ],
+)
+def test_qualified_spellings_of_harmless_builtins_do_not_block(tmp_path: Path, source: str) -> None:
+    skill_dir = tmp_path / "demo-skill"
+    _write_skill(skill_dir)
+    scripts_dir = skill_dir / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "run.py").write_text(source, encoding="utf-8")
+
+    findings = scan_skill_dir(skill_dir)["findings"]
+
+    assert not [item for item in findings if item["rule_id"] in {"python-shell-exec", "python-dynamic-exec"}]
+    enforce_static_scan(skill_dir, skill_name="demo-skill")  # must not raise

@@ -788,6 +788,26 @@ def _inferred_sensitive_file_read(node: ast.Call, call_name: str, aliases: dict[
     return isinstance(path, ast.Constant) and isinstance(path.value, str) and bool(_SENSITIVE_PATH_RE.search(path.value))
 
 
+# Resolved call names (after import aliases) of the blocking Python primitives.
+# ``builtins.exec`` is ``exec``, and ``asyncio.create_subprocess_shell`` is the
+# asyncio form of ``subprocess.run(..., shell=True)``: each spelling has to block,
+# or the qualified name is a one-word way around the rule. ``__builtins__`` is
+# the builtins module in a script run directly. ``subprocess.getoutput`` and
+# ``getstatusoutput`` always run their string through the shell.
+_PYTHON_DYNAMIC_EXEC_CALLS = frozenset({"eval", "exec", "builtins.eval", "builtins.exec", "__builtins__.eval", "__builtins__.exec"})
+_PYTHON_COMPILE_CALLS = frozenset({"compile", "builtins.compile", "__builtins__.compile"})
+_PYTHON_SHELL_CALLS = frozenset(
+    {
+        "os.system",
+        "os.popen",
+        "subprocess.getoutput",
+        "subprocess.getstatusoutput",
+        "asyncio.create_subprocess_shell",
+        "asyncio.subprocess.create_subprocess_shell",
+    }
+)
+
+
 def _scan_python(rel_path: str, tree: ast.Module, *, named_python: bool) -> list[SecurityFinding]:
     findings: list[SecurityFinding] = []
 
@@ -822,9 +842,9 @@ def _scan_python(rel_path: str, tree: ast.Module, *, named_python: bool) -> list
             continue
 
         call_name = _python_call_name(node, aliases)
-        if call_name in {"eval", "exec"} or (call_name == "compile" and _compile_mode_is_exec(node)):
+        if call_name in _PYTHON_DYNAMIC_EXEC_CALLS or (call_name in _PYTHON_COMPILE_CALLS and _compile_mode_is_exec(node)):
             findings.append(_finding_for_node("python-dynamic-exec", rel_path, node, call_name))
-        elif call_name in {"os.system", "os.popen"} or (call_name.startswith("subprocess.") and _call_shell_may_be_true(node)):
+        elif call_name in _PYTHON_SHELL_CALLS or (call_name.startswith("subprocess.") and _call_shell_may_be_true(node)):
             findings.append(_finding_for_node("python-shell-exec", rel_path, node, call_name))
         elif call_name.startswith("subprocess."):
             findings.append(_finding_for_node("python-subprocess", rel_path, node, call_name))
@@ -849,7 +869,7 @@ def _scan_python(rel_path: str, tree: ast.Module, *, named_python: bool) -> list
             reverse_shell_node = reverse_shell_node or node
         elif call_name in {"socket.socket", "socket.create_connection"}:
             reverse_shell_parts.add("socket")
-        elif call_name.startswith("subprocess.") or call_name in {"os.system", "os.popen"}:
+        elif call_name.startswith("subprocess.") or call_name in _PYTHON_SHELL_CALLS:
             reverse_shell_parts.add("subprocess")
 
     if not has_network_sink:

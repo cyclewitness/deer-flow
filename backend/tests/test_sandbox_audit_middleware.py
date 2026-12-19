@@ -106,6 +106,21 @@ class TestClassifyCommand:
             "> ~/.zshrc",
             "> ~/.bash_profile",
             "> ~.bashrc",
+            # --- the clobber and both-stream spellings of the same redirects ---
+            "echo x >| /etc/hosts",
+            "echo x >& /etc/hosts",
+            "echo x 1>| /etc/hosts",
+            "echo x >! /etc/hosts",
+            "echo x >>| /etc/hosts",
+            "echo x >| /usr/bin/python3",
+            "echo x >& /bin/ls",
+            "echo x >| ~/.bashrc",
+            "echo x 2>| ~/.zshrc",
+            # --- startup files beyond rc and profile ---
+            "echo x >> ~/.zshenv",
+            "echo x >> ~/.zprofile",
+            "echo x >> ~/.zlogin",
+            "echo x >> ~/.bash_login",
             # --- new: process environment leakage ---
             "cat /proc/self/environ",
             "cat /proc/1/environ",
@@ -716,6 +731,11 @@ class TestClassifyCommand:
             'echo "Today is $(date)"',  # safe $() — date is not in dangerous list
             "echo `whoami`",  # safe backtick — whoami is not in dangerous list
             "mkdir -p src/{components,utils}",  # brace expansion
+            "echo x >| output.txt",  # clobber redirect to an ordinary file
+            "date >& log.txt",  # both streams to an ordinary file
+            "make 2>&1 | tee build.log",  # fd duplication, not a file target
+            "echo x >| /tmp/etc/hosts",  # /etc/ only as a later path segment
+            "cat ~/.zshenv",  # reading a startup file is not writing it
         ],
     )
     def test_safe_classified_as_pass(self, cmd):
@@ -777,6 +797,11 @@ class TestClassifyCommand:
             (">> \n /usr/bin/", True),
             (">>\t~/.bashrc", True),
             ("> x /etc/", False),
+            (">| /etc/x", True),
+            (">& /etc/x", True),
+            (">>| /etc/x", True),
+            (">!~/.zshenv", True),
+            ("> | /etc/x", False),
             ("rm -xrx /", True),
             ("rm -r\n/", True),
             ("rm -rf ~/*", True),
@@ -797,9 +822,11 @@ class TestClassifyCommand:
         [
             pytest.param(r"base64\s+", lambda n: "base64 -d " * n, id="base64-decode-repeated"),
             pytest.param(r"base64\s+", lambda n: "base64 -d-d-d" * n, id="base64-dense-decode-flags"),
-            pytest.param(r">+\s*/etc/", lambda n: ">" * 10 * n, id="etc-redirect-run"),
-            pytest.param(r">+\s*(/usr/bin/", lambda n: ">" * 10 * n, id="binary-redirect-run"),
-            pytest.param(r">+\s*~/?\.", lambda n: ">" * 10 * n, id="startup-file-redirect-run"),
+            pytest.param(r">+[|!&]?\s*/etc/", lambda n: ">" * 10 * n, id="etc-redirect-run"),
+            pytest.param(r">+[|!&]?\s*/etc/", lambda n: ">|" * 5 * n, id="etc-clobber-run"),
+            pytest.param(r">+[|!&]?\s*(/usr/bin/", lambda n: ">" * 10 * n, id="binary-redirect-run"),
+            pytest.param(r">+[|!&]?\s*(/usr/bin/", lambda n: ">&" * 5 * n, id="binary-both-stream-run"),
+            pytest.param(r">+[|!&]?\s*~/?\.", lambda n: ">" * 10 * n, id="startup-file-redirect-run"),
             pytest.param(r"rm\s+-", lambda n: "rm -" + "r" * 10 * n, id="rm-flag-run"),
         ],
     )

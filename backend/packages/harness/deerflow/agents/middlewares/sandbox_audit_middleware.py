@@ -70,6 +70,13 @@ _COMMAND_POSITION_PREFIX = rf"(?:{_EXEC_WRAPPERS}\s+|\w+=\S*\s+){{0,8}}"
 # the end of the command again from every character of a long run (`>>>>`,
 # `rm -rrrr`, repeated `base64 -d`) holds the loop for seconds at that length.
 # The comments on those rules say how each one avoids that.
+# A redirect that writes its target: `>` or `>>`, then optionally `|` (the
+# clobber form, `>|` in bash and zsh, `>>|` in zsh), `!` (zsh's other clobber
+# spelling) or `&` (`>& file` sends stdout and stderr to the file). `&>` is
+# already covered because its `&` comes first. The lookbehind tries a run of
+# `>` from its first character only; every later `>` would reach the same target.
+_WRITE_REDIRECT = r"(?<!>)>+[|!&]?\s*"
+
 _HIGH_RISK_PATTERNS: list[re.Pattern[str]] = [
     # --- original rules (retained) ---
     # The flag word is one token that contains an `r`. The lookahead finds the
@@ -80,7 +87,7 @@ _HIGH_RISK_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"cat\s+/etc/shadow"),
     # A redirect target is tried from the first `>` of a run only; every later
     # `>` of the run would reach the same target.
-    re.compile(r"(?<!>)>+\s*/etc/"),
+    re.compile(rf"{_WRITE_REDIRECT}/etc/"),
     # --- pipe to sh/bash (generalised, replaces old curl|sh rule) ---
     re.compile(r"\|\s*(ba)?sh\b"),
     # --- eval/source execute a substitution regardless of its position. The `.`
@@ -102,9 +109,10 @@ _HIGH_RISK_PATTERNS: list[re.Pattern[str]] = [
     # after it, so a failed line is not searched again. ---
     re.compile(r"(?m)^(?>[^\n]*?base64\s++)(?>.*?-d)(?>.*?\|)|base64[^\S\n]*+\n\s*+(?>.*?-d)(?>.*?\|)"),
     # --- overwrite system binaries ---
-    re.compile(r"(?<!>)>+\s*(/usr/bin/|/bin/|/sbin/)"),
-    # --- overwrite shell startup files ---
-    re.compile(r"(?<!>)>+\s*~/?\.(bashrc|profile|zshrc|bash_profile)"),
+    re.compile(rf"{_WRITE_REDIRECT}(/usr/bin/|/bin/|/sbin/)"),
+    # --- overwrite shell startup files. zsh reads ~/.zshenv on every start,
+    # `zsh -c` included, so a line written there runs before each later command. ---
+    re.compile(rf"{_WRITE_REDIRECT}~/?\.(bashrc|profile|zshrc|zshenv|zprofile|zlogin|bash_profile|bash_login)"),
     # --- process environment leakage ---
     re.compile(r"/proc/[^/]+/environ"),
     # --- dynamic linker hijack (one-step escalation) ---
